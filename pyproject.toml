@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "death-analysis"
+dynamic = ["version"]
+description = ''
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+keywords = []
+authors = [{ name = "Brian Carlsen", email = "carlsen.bri@gmail.com" }]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3.8",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Python :: Implementation :: PyPy",
+]
+dependencies = [
+  "nanoplot_utils @ git+https://github.com/Weber-Microscopy-Group/nanoplot_utils.git#subdirectory=lib",
+]
+
+[project.urls]
+Documentation = "https://github.com/Brian Carlsen/death-analysis#readme"
+Issues = "https://github.com/Brian Carlsen/death-analysis/issues"
+Source = "https://github.com/Brian Carlsen/death-analysis"
+
+[tool.hatch.version]
+path = "src/death_analysis/__about__.py"
+
+[tool.hatch.envs.types]
+extra-dependencies = ["mypy>=1.0.0"]
+[tool.hatch.envs.types.scripts]
+check = "mypy --install-types --non-interactive {args:src/death_analysis tests}"
+
+[tool.coverage.run]
+source_pkgs = ["death_analysis", "tests"]
+branch = true
+parallel = true
+omit = ["src/death_analysis/__about__.py"]
+
+[tool.coverage.paths]
+death_analysis = ["src/death_analysis", "*/death-analysis/src/death_analysis"]
+tests = ["tests", "*/death-analysis/tests"]
+
+[tool.coverage.report]
+exclude_lines = ["no cov", "if __name__ == .__main__.:", "if TYPE_CHECKING:"]
