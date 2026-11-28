@@ -24,6 +24,9 @@ classifiers = [
 ]
 dependencies = [
   "nanoplot_utils @ git+https://github.com/Weber-Microscopy-Group/nanoplot_utils.git#subdirectory=lib",
+  "jpk_reader @ git+https://github.com/bicarlsen/jpk_reader.git#subdirectory=py",
+  "altair",
+  "vegafusion",
 ]
 
 [project.urls]
