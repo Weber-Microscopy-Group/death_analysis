@@ -24,7 +24,7 @@ classifiers = [
 ]
 dependencies = [
   "nanoplot_utils @ git+https://github.com/Weber-Microscopy-Group/nanoplot_utils.git#subdirectory=lib",
-  "jpk_reader @ git+https://github.com/bicarlsen/jpk_reader.git#subdirectory=py",
+  "jpk-reader-rs @ git+https://github.com/bicarlsen/jpk_reader.git#subdirectory=py",
   "altair",
   "vegafusion",
 ]
@@ -36,6 +36,9 @@ Source = "https://github.com/Brian Carlsen/death-analysis"
 
 [tool.hatch.version]
 path = "src/death_analysis/__about__.py"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.envs.types]
 extra-dependencies = ["mypy>=1.0.0"]

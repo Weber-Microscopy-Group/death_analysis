@@ -1,16 +1,26 @@
 # Analysis of the electrical signal.
-
 # %%
+import pathlib
+
 import jpk_reader_rs as jpk
-import plotly.express as px
+from plotly import subplots
+
+DATA_DIR = pathlib.Path(__file__).parent.parent.parent / "data"
 
 # %%
-AFM_DIR = "../../../261119_afm"
+AFM_DIR = DATA_DIR.joinpath("261119_afm")
 FILENAME = "good_death.out"
-df = jpk.scope.load_data(AFM_DIR + "/" + FILENAME)
+df = jpk.scope.load_data(str(AFM_DIR.joinpath(FILENAME)))
+df = df.rename({"precision-5": "current", "axis-8": "voltage"})
 # %%
-px.scatter(
+fig = subplots.make_subplots(specs=[[{"secondary_y": True}]])
+fig.add_scatter(x=df.get_column("time"), y=df.get_column("current"), name="current")
+fig.add_scatter(
     x=df.get_column("time"),
-    y=df.get_column("precision-5"),
+    y=df.get_column("voltage"),
+    secondary_y=True,
+    name="voltage",
 )
+fig.update_xaxes(title_text="time / s")
+fig.show()
 # %%
