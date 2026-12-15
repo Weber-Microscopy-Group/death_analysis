@@ -1,6 +1,7 @@
 # Analyze before and after afm images.
 # %%
 import pathlib
+import math
 
 import jpk_reader_rs as jpk
 import numpy as np
@@ -39,6 +40,19 @@ def resample(x_src, y_src, z_src, x_dst, y_dst, dx=0.0, dy=0.0):
     return f((Y - dy, X - dx))
 
 
+def clipped_diverging(values, colorscale="RdBu_r", midpoint=0.0, n=256) -> dict:
+    """px.imshow kwargs for a diverging scale with symmetric intensity about
+    `midpoint`, clipped to the data range."""
+    v = np.asarray(values, dtype=float)
+    vmin = min(float(np.nanmin(v)), midpoint)
+    vmax = max(float(np.nanmax(v)), midpoint)
+    m = max(vmax - midpoint, midpoint - vmin) or 1.0
+    lo = 0.5 + (vmin - midpoint) / (2 * m)
+    hi = 0.5 + (vmax - midpoint) / (2 * m)
+    colors = px.colors.sample_colorscale(colorscale, np.linspace(lo, hi, n))
+    return {"color_continuous_scale": colors, "zmin": vmin, "zmax": vmax}
+
+
 def imshow(df: pl.DataFrame, ch: str, **kwargs) -> go.Figure:
     nrows = df.get_column("i").max() - df.get_column("i").min() + 1
     ncols = df.get_column("j").max() - df.get_column("j").min() + 1
@@ -64,34 +78,6 @@ def min_to_zero(df: pl.DataFrame, ch: str) -> pl.DataFrame:
 scan_pre_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_PRE_FULL))
 scan_post_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_POST_FULL))
 # %%
-scan_pre_offset_x = float(
-    scan_pre_full.metadata.properties[
-        "xy-scanner-position-map.xy-scanner.tip-scanner.scanner-displacement.x"
-    ]
-)
-scan_pre_offset_y = float(
-    scan_pre_full.metadata.properties[
-        "xy-scanner-position-map.xy-scanner.tip-scanner.scanner-displacement.y"
-    ]
-)
-scan_post_offset_x = float(
-    scan_post_full.metadata.properties[
-        "xy-scanner-position-map.xy-scanner.tip-scanner.scanner-displacement.x"
-    ]
-)
-scan_post_offset_y = float(
-    scan_post_full.metadata.properties[
-        "xy-scanner-position-map.xy-scanner.tip-scanner.scanner-displacement.y"
-    ]
-)
-if (
-    scan_pre_offset_x is None
-    or scan_pre_offset_y is None
-    or scan_post_offset_x is None
-    or scan_post_offset_y is None
-):
-    raise RuntimeError("invalid scanner offset")
-
 df_pre_full = scan_pre_full.data.with_columns(
     (
         scan_pre_full.metadata.grid.x0
@@ -101,7 +87,8 @@ df_pre_full = scan_pre_full.data.with_columns(
     ).alias("x"),
     (
         scan_pre_full.metadata.grid.y0
-        - pl.col("j")
+        + math.sin(scan_pre_full.metadata.grid.theta)
+        * pl.col("j")
         * scan_pre_full.metadata.grid.v_length
         / scan_pre_full.metadata.grid.j_length
     ).alias("y"),
@@ -115,7 +102,8 @@ df_post_full = scan_post_full.data.with_columns(
     ).alias("x"),
     (
         scan_post_full.metadata.grid.y0
-        - pl.col("j")
+        + math.sin(scan_pre_full.metadata.grid.theta)
+        * pl.col("j")
         * scan_post_full.metadata.grid.v_length
         / scan_post_full.metadata.grid.j_length
     ).alias("y"),
@@ -162,11 +150,8 @@ df_height_diff = pl.DataFrame({
     "y": Y.ravel(),
     "height": diff.ravel(),
 })
-imshow(
-    df_height_diff.filter(pl.col("y") < 20e-6),
-    "height",
-    color_continuous_scale="RdBu_r",
-    color_continuous_midpoint=0,
-).show()
+# %%
+df = df_height_diff.filter(pl.col("y") < 20e-6)
+imshow(df, "height", **clipped_diverging(df.get_column("height"))).show()
 
 # %%
