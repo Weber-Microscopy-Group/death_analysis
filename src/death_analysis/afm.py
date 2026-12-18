@@ -21,8 +21,6 @@ FILENAME_IMG_POST_ZOOM_SINGLE = "post-zoom-single.jpk"
 
 
 # %%
-
-
 def to_grid(df: pl.DataFrame, ch: str):
     """Return (x, y, z) with z[j, i]; x and y ascending."""
     x = df.sort("i").get_column("x").unique(maintain_order=True).to_numpy()
@@ -45,7 +43,7 @@ def resample(x_src, y_src, z_src, x_dst, y_dst, dx=0.0, dy=0.0):
 scan_pre_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_PRE_FULL))
 scan_post_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_POST_FULL))
 # %%
-df_pre_full = utils.jpk.with_absolute_coordiantes(scan_pre_full)
+df_pre_full = utils.jpk.with_absolute_coordinates(scan_pre_full)
 df_post_full = utils.jpk.with_absolute_coordinates(scan_post_full)
 # %%
 df_pre_full = utils.jpk.min_to_zero(df_pre_full, "height")
