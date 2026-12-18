@@ -1,12 +1,10 @@
 # Analyze before and after afm images.
 # %%
 import pathlib
-import math
 
 import jpk_reader_rs as jpk
+import nanoplot_utils as utils
 import numpy as np
-import plotly.express as px
-import plotly.graph_objects as go
 import polars as pl
 from scipy.interpolate import RegularGridInterpolator
 from skimage.registration import phase_cross_correlation
@@ -23,6 +21,8 @@ FILENAME_IMG_POST_ZOOM_SINGLE = "post-zoom-single.jpk"
 
 
 # %%
+
+
 def to_grid(df: pl.DataFrame, ch: str):
     """Return (x, y, z) with z[j, i]; x and y ascending."""
     x = df.sort("i").get_column("x").unique(maintain_order=True).to_numpy()
@@ -40,88 +40,27 @@ def resample(x_src, y_src, z_src, x_dst, y_dst, dx=0.0, dy=0.0):
     return f((Y - dy, X - dx))
 
 
-def clipped_diverging(values, colorscale="RdBu_r", midpoint=0.0, n=256) -> dict:
-    """px.imshow kwargs for a diverging scale with symmetric intensity about
-    `midpoint`, clipped to the data range."""
-    v = np.asarray(values, dtype=float)
-    vmin = min(float(np.nanmin(v)), midpoint)
-    vmax = max(float(np.nanmax(v)), midpoint)
-    m = max(vmax - midpoint, midpoint - vmin) or 1.0
-    lo = 0.5 + (vmin - midpoint) / (2 * m)
-    hi = 0.5 + (vmax - midpoint) / (2 * m)
-    colors = px.colors.sample_colorscale(colorscale, np.linspace(lo, hi, n))
-    return {"color_continuous_scale": colors, "zmin": vmin, "zmax": vmax}
-
-
-def imshow(df: pl.DataFrame, ch: str, **kwargs) -> go.Figure:
-    nrows = df.get_column("i").max() - df.get_column("i").min() + 1
-    ncols = df.get_column("j").max() - df.get_column("j").min() + 1
-    x = df.sort("i").get_column("x").unique(maintain_order=True).to_numpy()
-    y = df.sort("j").get_column("y").unique(maintain_order=True).to_numpy()
-    height = df.sort(["j", "i"]).get_column(ch).to_numpy().reshape(ncols, nrows)
-    return px.imshow(
-        height,
-        x=x,
-        y=y,
-        origin="lower",
-        labels={"x": "x", "y": "y", "color": "height"},
-        **kwargs,
-    )
-
-
-def min_to_zero(df: pl.DataFrame, ch: str) -> pl.DataFrame:
-    return df.with_columns((pl.col(ch) - pl.col(ch).min()).alias(ch))
-
-
 # %%
 # full scan comparison
 scan_pre_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_PRE_FULL))
 scan_post_full = jpk.scan.load(str(AFM_DIR / FILENAME_IMG_POST_FULL))
 # %%
-df_pre_full = scan_pre_full.data.with_columns(
-    (
-        scan_pre_full.metadata.grid.x0
-        + pl.col("i")
-        * scan_pre_full.metadata.grid.u_length
-        / scan_pre_full.metadata.grid.i_length
-    ).alias("x"),
-    (
-        scan_pre_full.metadata.grid.y0
-        + math.sin(scan_pre_full.metadata.grid.theta)
-        * pl.col("j")
-        * scan_pre_full.metadata.grid.v_length
-        / scan_pre_full.metadata.grid.j_length
-    ).alias("y"),
-).select("x", "y", pl.exclude("x", "y"))
-df_post_full = scan_post_full.data.with_columns(
-    (
-        scan_post_full.metadata.grid.x0
-        + pl.col("i")
-        * scan_post_full.metadata.grid.u_length
-        / scan_post_full.metadata.grid.i_length
-    ).alias("x"),
-    (
-        scan_post_full.metadata.grid.y0
-        + math.sin(scan_pre_full.metadata.grid.theta)
-        * pl.col("j")
-        * scan_post_full.metadata.grid.v_length
-        / scan_post_full.metadata.grid.j_length
-    ).alias("y"),
-).select("x", "y", pl.exclude("x", "y"))
+df_pre_full = utils.jpk.with_absolute_coordiantes(scan_pre_full)
+df_post_full = utils.jpk.with_absolute_coordinates(scan_post_full)
 # %%
-df_pre_full = min_to_zero(df_pre_full, "height")
-df_pre_full = min_to_zero(df_pre_full, "height_retrace")
-df_post_full = min_to_zero(df_post_full, "height")
-df_post_full = min_to_zero(df_post_full, "height_retrace")
+df_pre_full = utils.jpk.min_to_zero(df_pre_full, "height")
+df_pre_full = utils.jpk.min_to_zero(df_pre_full, "height_retrace")
+df_post_full = utils.jpk.min_to_zero(df_post_full, "height")
+df_post_full = utils.jpk.min_to_zero(df_post_full, "height_retrace")
 
 # %%
 zmax = max(
     df_pre_full.get_column("height").max(), df_post_full.get_column("height").max()
 )
-imshow(df_pre_full, "height", zmax=zmax).show()
+utils.jpk.imshow(df_pre_full, "height", zmax=zmax).show()
 
 # %%
-imshow(df_post_full, "height", zmax=zmax).show()
+utils.jpk.imshow(df_post_full, "height", zmax=zmax).show()
 # %%
 x_pre, y_pre, z_pre = to_grid(df_pre_full, "height")
 x_post, y_post, z_post = to_grid(df_post_full, "height")
@@ -152,6 +91,8 @@ df_height_diff = pl.DataFrame({
 })
 # %%
 df = df_height_diff.filter(pl.col("y") < 20e-6)
-imshow(df, "height", **clipped_diverging(df.get_column("height"))).show()
+utils.jpk.imshow(
+    df, "height", **utils.plot.clipped_diverging(df.get_column("height"))
+).show()
 
 # %%

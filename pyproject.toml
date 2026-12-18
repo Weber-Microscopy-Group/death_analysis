@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "death-analysis"
 dynamic = ["version"]
-description = ''
+description = 'Analysis of perovskite death experiments.'
 readme = "README.md"
 requires-python = ">=3.8"
 license = "MIT"
@@ -23,8 +23,9 @@ classifiers = [
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dependencies = [
-  "nanoplot_utils @ git+https://github.com/Weber-Microscopy-Group/nanoplot_utils.git#subdirectory=lib",
+  "nanoplot_utils @ git+https://github.com/Weber-Microscopy-Group/nanoplot_utils.git#subdirectory=py",
   "jpk-reader-rs @ git+https://github.com/bicarlsen/jpk_reader.git#subdirectory=py",
+  "nanoplot-tokupic @ git+https://github.com/Weber-Microscopy-Group/nanoplot-tokupic.git",
   "altair",
   "vegafusion",
   "polars",
