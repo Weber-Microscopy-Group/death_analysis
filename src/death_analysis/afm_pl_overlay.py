@@ -4,10 +4,12 @@
 import pathlib
 
 import jpk_reader_rs as jpk
+import matplotlib
 import nanoplot_tokupic as toku
 import nanoplot_utils as utils
 import numpy as np
 import plotly.express as px
+import plotly.graph_objects as go
 import polars as pl
 
 # %%
@@ -25,6 +27,7 @@ FILE_PATH_AFM_POST_ZOOM = DATA_DIR_AFM / "post-zoom-single.jpk"
 
 PL_PIXEL_SIZE = 6.5e-6
 PL_MAGNIFICATION = 100
+PL_FPS = 25_000
 
 # %%
 vid = toku.load(DATA_DIR_PL / FILE_PATH_PL)
@@ -88,16 +91,24 @@ df_vid = (
         "value": vid.data.ravel(),
     })
     .with_columns(
-        (pl.col("i") * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias("u"),
+        (pl.col("frame") / PL_FPS).alias("time"),
         (pl.col("j") * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias("v"),
-        ((pl.col("i") - int(idx_len / 2)) * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias(
-            "uc"
-        ),
+        (pl.col("i") * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias("u"),
         ((pl.col("j") - int(jdx_len / 2)) * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias(
             "vc"
         ),
+        ((pl.col("i") - int(idx_len / 2)) * PL_PIXEL_SIZE / PL_MAGNIFICATION).alias(
+            "uc"
+        ),
+        # `value` scaled to [0, 1] between each pixel's min and max over all frames.
+        (
+            (pl.col("value") - pl.col("value").min())
+            / (pl.col("value").max() - pl.col("value").min())
+        )
+        .over("i", "j")
+        .alias("value_norm"),
     )
-    .select("frame", "j", "i", "v", "u", "vc", "uc", "value")
+    .select("frame", "time", "j", "i", "v", "u", "vc", "uc", "value", "value_norm")
 )
 # %%
 utils.jpk.imshow(df_afm_zoom, "height", x="uc", y="vc").show()
@@ -105,9 +116,95 @@ utils.jpk.imshow(df_vid.filter(pl.col("frame") == 0), "value", x="uc", y="vc").s
 
 
 # %%
+# pixel intensity
+def plot_pixel_traces(df: pl.DataFrame, ch: str = "value", step: int = 1):
+    """Plot `ch` vs `frame` for every pixel of a video, in one plot.
+
+    All pixels are drawn as a single WebGL trace, separated by gaps, so
+    thousands of lines stay responsive. The mean over all pixels is drawn on top.
+
+    Args:
+        df: Video with columns `frame`, `i`, `j` and `ch`.
+        ch: Channel to plot.
+        step: Plot every `step`-th frame, to thin long videos.
+    """
+    frames = np.sort(df.get_column("frame").unique().to_numpy())[::step]
+    df = df.filter(pl.col("frame").is_in(frames)).sort("j", "i", "frame")
+    n_px = df.select(pl.struct("i", "j").n_unique()).item()
+    values = df.get_column(ch).to_numpy().reshape(n_px, len(frames))
+    pixels = df.select("i", "j").to_numpy()[:: len(frames)]
+
+    # Pixels in the first and last line (min and max `j`) get their own color.
+    j = pixels[:, 1]
+    edge = (j == j.min()) | (j == j.max())
+    groups = [
+        ("pixel", ~edge, "rgba(42, 120, 214, 0.11)"),
+        ("pixel, edge line", edge, "rgba(230, 120, 20, 0.1)"),
+    ]
+
+    fig = go.Figure()
+    for name, sel, color in groups:
+        n = sel.sum()
+        if n == 0:
+            continue
+        # One row per pixel, with a NaN gap closing each line.
+        gap = np.full((n, 1), np.nan)
+        x = np.hstack([np.tile(frames, (n, 1)), gap]).ravel()
+        y = np.hstack([values[sel], gap]).ravel()
+        ij = np.repeat(pixels[sel], len(frames) + 1, axis=0)
+        fig.add_trace(
+            go.Scattergl(
+                x=x,
+                y=y,
+                mode="lines",
+                name=name,
+                line={"width": 1, "color": color},
+                customdata=ij,
+                hovertemplate="i=%{customdata[0]}, j=%{customdata[1]}<br>"
+                "frame=%{x}<br>" + ch + "=%{y}<extra></extra>",
+            )
+        )
+    fig.add_trace(
+        go.Scattergl(
+            x=frames,
+            y=values.mean(axis=0),
+            mode="lines",
+            name="mean",
+            line={"width": 2, "color": "rgb(20, 20, 20)"},
+            hovertemplate="frame=%{x}<br>mean=%{y:.0f}<extra></extra>",
+        )
+    )
+    fig.update_layout(xaxis_title="frame", yaxis_title=ch, hovermode="closest")
+    return fig
+
+
+# %%
+FRAME_DEATH_START = 4950
+FRAME_DEATH_END = 5050
+
+# %%
+DATA_POINTS_PER_PIXEL = 1000
+plot_pixel_traces(df_vid, step=int(df_vid.shape[0] / DATA_POINTS_PER_PIXEL)).show()
+
+# %%
+DEATH_BUFFER = 100
+plot_pixel_traces(
+    df_vid.filter(
+        pl.col("frame").is_between(
+            FRAME_DEATH_START - DEATH_BUFFER, FRAME_DEATH_END + DEATH_BUFFER
+        )
+    )
+).show()
+
+# %%
+
+
+# %%
 # Overlay: AFM sets the hue of each pixel, PL intensity sets its brightness.
-def _grid(df: pl.DataFrame, ch: str, x: str, y: str):
-    """Pivot an (i, j) scan into a dense image.
+def _grid(
+    df: pl.DataFrame, ch: str, x: str, y: str
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Convert a polars style dataframe to a numpy array with corresponding indexes.
 
     Returns:
         x coordinates, y coordinates, and the image indexed as [..., y, x],
@@ -143,43 +240,58 @@ def overlay(
     y: str = "vc",
     cmap: str = "viridis",
     clip: tuple[float, float] = (1, 99),
+    neutral: tuple[float, float, float] = (0.5, 0.5, 0.5),
 ):
     """Color a video with a static background image.
 
-    The output is sampled on the background's pixel grid, cropped to where it
-    overlaps the video. Each pixel's color comes from `bg_ch` of `df_bg` mapped
-    through `cmap`; its brightness is scaled by `vid_ch` of `df_vid` at the
-    nearest video pixel. Both channels are normalized to [0, 1] between the
-    `clip` percentiles; the video over all its frames, so brightness is
-    comparable between frames.
+    The output covers the video's whole field of view, sampled at the
+    background's pixel spacing and aligned with its pixels. Each pixel's color
+    comes from `bg_ch` of `df_bg` mapped through `cmap`; where the background
+    has no data, the color is `neutral` (RGB in [0, 1]). The brightness is
+    scaled by `vid_ch` of `df_vid` at the nearest video pixel. Both channels are
+    normalized to [0, 1] between the `clip` percentiles; the video over all its
+    frames, so brightness is comparable between frames.
 
     Returns:
         x coordinates, y coordinates, and RGB frames as uint8 of shape
         (frame, y, x, 3).
     """
-    import matplotlib
-
     bg_x, bg_y, bg = _grid(df_bg, bg_ch, x, y)
     vid_x, vid_y, vid = _grid(df_vid, vid_ch, x, y)
 
-    # Background pixels inside the video's field of view.
-    dx = vid_x[1] - vid_x[0]
-    dy = vid_y[1] - vid_y[0]
-    in_x = (bg_x >= vid_x[0] - dx / 2) & (bg_x <= vid_x[-1] + dx / 2)
-    in_y = (bg_y >= vid_y[0] - dy / 2) & (bg_y <= vid_y[-1] + dy / 2)
-    if not (in_x.any() and in_y.any()):
-        raise ValueError("Background and video do not overlap.")
-    bg_x, bg_y, bg = bg_x[in_x], bg_y[in_y], bg[np.ix_(in_y, in_x)]
+    def axis(bg_vals, vid_vals):
+        """Output coordinates on the background's grid spanning the video,
+        with the background and nearest video index of each."""
+        step = bg_vals[1] - bg_vals[0]
+        vid_step = vid_vals[1] - vid_vals[0]
+        lo = vid_vals[0] - vid_step / 2
+        hi = vid_vals[-1] + vid_step / 2
+        k_lo = int(np.ceil((lo - bg_vals[0]) / step))
+        k_hi = int(np.floor((hi - bg_vals[0]) / step))
+        k = np.arange(k_lo, k_hi + 1)
+        vals = bg_vals[0] + k * step
+        vid_idx = np.rint((vals - vid_vals[0]) / vid_step).astype(int)
+        return vals, k, np.clip(vid_idx, 0, len(vid_vals) - 1)
 
-    # Nearest video pixel for each background pixel.
-    vi = np.clip(np.rint((bg_x - vid_x[0]) / dx).astype(int), 0, len(vid_x) - 1)
-    vj = np.clip(np.rint((bg_y - vid_y[0]) / dy).astype(int), 0, len(vid_y) - 1)
+    out_x, bi, vi = axis(bg_x, vid_x)
+    out_y, bj, vj = axis(bg_y, vid_y)
     intensity = _normalize(vid, clip)[:, vj[:, None], vi[None, :]]
 
-    color = matplotlib.colormaps[cmap](_normalize(bg, clip))[..., :3]
-    color[np.isnan(bg)] = 0
+    # Background values on the output grid; NaN outside the background.
+    in_x = (bi >= 0) & (bi < len(bg_x))
+    in_y = (bj >= 0) & (bj < len(bg_y))
+    bg_out = np.full((len(out_y), len(out_x)), np.nan)
+    bg_out[np.ix_(in_y, in_x)] = bg[np.ix_(bj[in_y], bi[in_x])]
+
+    missing = np.isnan(bg_out)
+    color = np.empty((*bg_out.shape, 3))
+    color[missing] = neutral
+    if not missing.all():
+        color[~missing] = matplotlib.colormaps[cmap](
+            _normalize(bg_out[~missing], clip)
+        )[..., :3]
     rgb = color[None] * np.nan_to_num(intensity)[..., None]
-    return bg_x, bg_y, (rgb * 255).round().astype(np.uint8)
+    return out_x, out_y, (rgb * 255).round().astype(np.uint8)
 
 
 def animate_overlay(x_vals, y_vals, rgb, frames=None, duration: float = 100):
@@ -239,14 +351,67 @@ def overlay_to_gif(
 
 
 # %%
-OVERLAY_FRAMES = range(5020, 5050)
+# raw video
+OVERLAY_FRAMES = range(FRAME_DEATH_START, FRAME_DEATH_END)
 ov_x, ov_y, ov_rgb = overlay(
     df_afm_zoom,
     df_vid.filter(pl.col("frame").is_between(OVERLAY_FRAMES[0], OVERLAY_FRAMES[-1])),
 )
 # %%
 animate_overlay(ov_x, ov_y, ov_rgb, frames=OVERLAY_FRAMES, duration=200).show()
-# %%
-overlay_to_gif(ov_rgb, "afm_pl_overlay.gif", duration=300)
+# overlay_to_gif(ov_rgb, "afm_pl_overlay.gif", duration=300)
 
+# %%
+# normalize pixel to frame range
+df_vid_death = (
+    df_vid
+    .filter(pl.col("frame").is_between(OVERLAY_FRAMES[0], OVERLAY_FRAMES[-1]))
+    .with_columns(
+        # `value` scaled to [0, 1] between each pixel's min and max in the range.
+        (
+            (pl.col("value") - pl.col("value").min())
+            / (pl.col("value").max() - pl.col("value").min())
+        )
+        .over("i", "j")
+        .alias("value_norm_rng"),
+    )
+    .with_columns((pl.col("value_norm_rng").round()).alias("value_binary"))
+)
+# %%
+ov_x, ov_y, ov_rgb = overlay(df_afm_zoom, df_vid_death, vid_ch="value_norm_rng")
+# %%
+animate_overlay(ov_x, ov_y, ov_rgb, frames=OVERLAY_FRAMES, duration=200).show()
+# overlay_to_gif(ov_rgb, "afm_pl_overlay_norm.gif", duration=300)
+# %%
+# binary video
+OVERLAY_FRAMES_BINARY = range(5035, 5041)
+ov_x, ov_y, ov_rgb = overlay(
+    df_afm_zoom,
+    df_vid_death.filter(
+        pl.col("frame").is_between(OVERLAY_FRAMES_BINARY[0], OVERLAY_FRAMES_BINARY[-1])
+    ),
+    vid_ch="value_binary",
+)
+# %%
+animate_overlay(ov_x, ov_y, ov_rgb, frames=OVERLAY_FRAMES_BINARY, duration=750).show()
+# overlay_to_gif(ov_rgb, "afm_pl_overlay_binary.gif", duration=300)
+# %%
+# percentile video
+NUMBER_OF_PERCENTILES = 5
+OVERLAY_FRAMES_PERC = range(5020, 5050)
+tdf = df_vid_death.with_columns(
+    (
+        (pl.col("value_norm") * NUMBER_OF_PERCENTILES).round() / NUMBER_OF_PERCENTILES
+    ).alias("value_perc")
+)
+ov_x, ov_y, ov_rgb = overlay(
+    df_afm_zoom,
+    tdf.filter(
+        pl.col("frame").is_between(OVERLAY_FRAMES_PERC[0], OVERLAY_FRAMES_PERC[-1])
+    ),
+    vid_ch="value_perc",
+)
+# %%
+animate_overlay(ov_x, ov_y, ov_rgb, frames=OVERLAY_FRAMES_PERC, duration=500).show()
+overlay_to_gif(ov_rgb, "afm_pl_overlay_quintile.gif", duration=300)
 # %%

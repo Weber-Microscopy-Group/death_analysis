@@ -4,8 +4,9 @@ import pathlib
 
 import jpk_reader_rs as jpk
 from plotly import subplots
+import polars as pl
 
-DATA_DIR = pathlib.Path(__file__).parent.parent.parent / "data"
+DATA_DIR = pathlib.Path(__file__).parent.parent.parent.parent / "data"
 
 # %%
 AFM_DIR = DATA_DIR.joinpath("261119_afm")
@@ -23,4 +24,6 @@ fig.add_scatter(
 )
 fig.update_xaxes(title_text="time / s")
 fig.show()
+# %%
+turn_on_time = df.filter(pl.col("voltage") > 0)[0]["time"][0]  # 10.039 s
 # %%
