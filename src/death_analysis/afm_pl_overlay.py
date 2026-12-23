@@ -116,87 +116,8 @@ utils.jpk.imshow(df_vid.filter(pl.col("frame") == 0), "value", x="uc", y="vc").s
 
 
 # %%
-# pixel intensity
-def plot_pixel_traces(df: pl.DataFrame, ch: str = "value", step: int = 1):
-    """Plot `ch` vs `frame` for every pixel of a video, in one plot.
-
-    All pixels are drawn as a single WebGL trace, separated by gaps, so
-    thousands of lines stay responsive. The mean over all pixels is drawn on top.
-
-    Args:
-        df: Video with columns `frame`, `i`, `j` and `ch`.
-        ch: Channel to plot.
-        step: Plot every `step`-th frame, to thin long videos.
-    """
-    frames = np.sort(df.get_column("frame").unique().to_numpy())[::step]
-    df = df.filter(pl.col("frame").is_in(frames)).sort("j", "i", "frame")
-    n_px = df.select(pl.struct("i", "j").n_unique()).item()
-    values = df.get_column(ch).to_numpy().reshape(n_px, len(frames))
-    pixels = df.select("i", "j").to_numpy()[:: len(frames)]
-
-    # Pixels in the first and last line (min and max `j`) get their own color.
-    j = pixels[:, 1]
-    edge = (j == j.min()) | (j == j.max())
-    groups = [
-        ("pixel", ~edge, "rgba(42, 120, 214, 0.11)"),
-        ("pixel, edge line", edge, "rgba(230, 120, 20, 0.1)"),
-    ]
-
-    fig = go.Figure()
-    for name, sel, color in groups:
-        n = sel.sum()
-        if n == 0:
-            continue
-        # One row per pixel, with a NaN gap closing each line.
-        gap = np.full((n, 1), np.nan)
-        x = np.hstack([np.tile(frames, (n, 1)), gap]).ravel()
-        y = np.hstack([values[sel], gap]).ravel()
-        ij = np.repeat(pixels[sel], len(frames) + 1, axis=0)
-        fig.add_trace(
-            go.Scattergl(
-                x=x,
-                y=y,
-                mode="lines",
-                name=name,
-                line={"width": 1, "color": color},
-                customdata=ij,
-                hovertemplate="i=%{customdata[0]}, j=%{customdata[1]}<br>"
-                "frame=%{x}<br>" + ch + "=%{y}<extra></extra>",
-            )
-        )
-    fig.add_trace(
-        go.Scattergl(
-            x=frames,
-            y=values.mean(axis=0),
-            mode="lines",
-            name="mean",
-            line={"width": 2, "color": "rgb(20, 20, 20)"},
-            hovertemplate="frame=%{x}<br>mean=%{y:.0f}<extra></extra>",
-        )
-    )
-    fig.update_layout(xaxis_title="frame", yaxis_title=ch, hovermode="closest")
-    return fig
-
-
-# %%
 FRAME_DEATH_START = 4950
 FRAME_DEATH_END = 5050
-
-# %%
-DATA_POINTS_PER_PIXEL = 1000
-plot_pixel_traces(df_vid, step=int(df_vid.shape[0] / DATA_POINTS_PER_PIXEL)).show()
-
-# %%
-DEATH_BUFFER = 100
-plot_pixel_traces(
-    df_vid.filter(
-        pl.col("frame").is_between(
-            FRAME_DEATH_START - DEATH_BUFFER, FRAME_DEATH_END + DEATH_BUFFER
-        )
-    )
-).show()
-
-# %%
 
 
 # %%
